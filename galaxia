@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>🌌 Galaxia 3D de Corazones Prime 🌌</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            overflow: hidden;
+            background: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+            background: #000;
+            filter: blur(0.3px);
+        }
+        #ui {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 60px;
+            background: linear-gradient(180deg, rgba(255, 105, 180, 0.1) 0%, transparent 100%);
+            border-bottom: 2px solid rgba(255, 105, 180, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 20px;
+            z-index: 100;
+            backdrop-filter: blur(5px);
+        }
+        #title {
+            color: #ff69b4;
+            font-size: 18px;
+            font-weight: bold;
+            text-shadow: 0 0 20px #ff69b4, 0 0 40px #ff1493;
+            letter-spacing: 2px;
+        }
+        #stats {
+            color: #00ff88;
+            font-size: 12px;
+            font-family: 'Courier New', monospace;
+            text-shadow: 0 0 10px #00ff88;
+        }
+        #info {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            color: #aaffff;
+            font-size: 12px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid rgba(170, 255, 255, 0.3);
+            line-height: 1.6;
+            z-index: 100;
+            backdrop-filter: blur(5px);
+        }
+        #credits {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            color: #ff69b4;
+            font-size: 11px;
+            text-align: right;
+            text-shadow: 0 0 10px #ff69b4;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">
+        <div id="title">❤️ GALAXIA PRIME ❤️</div>
+        <div id="stats">
+            FPS: <span id="fps">60</span> | Corazones: <span id="hearts">600</span> | Zoom: <span id="zoom">1.0x</span>
+        </div>
+    </div>
+    <canvas id="canvas"></canvas>
+    <div id="info">
+        <strong>📖 CONTROLES:</strong><br>
+        🖱️ Mueve el ratón para rotar<br>
+        🔍 Rueda: Zoom in/out<br>
+        ⬅️➡️⬆️⬇️ Teclas para controlar
+    </div>
+    <div id="credits">Galaxy Prime v2.0<br>Powered by Canvas 3D</div>
+
+    <script>
+        // ============================================
+        // VARIABLES GLOBALES Y CONFIGURACIÓN
+        // ============================================
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight - 60;
+
+        // Configuración
+        const config = {
+            numHearts: 600,
+            galaxyRadius: 400,
+            cameraDistance: 400,
+            diskHeight: 40
+        };
+
+        // Estado de cámara y entrada
+        let rotX = 0, rotY = 0, rotZ = 0;
+        let targetRotX = 0, targetRotY = 0;
+        let mouseX = 0, mouseY = 0;
+        let zoom = 1;
+        let starFieldOffsetX = 0, starFieldOffsetY = 0;
+        let targetStarOffsetX = 0, targetStarOffsetY = 0;
+        
+        // Control de entrada
+        const keys = {};
+        
+        // Datos de FPS
+        let frameCount = 0;
+        let lastTime = Date.now();
+        
+        // Contenedores de partículas
+        const hearts = [];
+        let dustParticles = [];
+        let nebulaClouds = [];
+        let backgroundNebulae = [];
+        let stars = [];
+
+        // ==================================================
+        // PERFORMANCE TUNING
+        // - Adapt counts based on hardware concurrency
+        // - Use offscreen canvas for static background layers
+        // - Simplify per-particle drawing
+        // ==================================================
+        const hardwareThreads = navigator.hardwareConcurrency || 4;
+        const perfFactor = Math.min(1, hardwareThreads / 8); // 0.5 for 4 cores, 1 for 8+
+        const STARS_BASE = 300; // base stars
+        const DUST_BASE = 800; // base dust
+        const HEARTS_MIN = Math.max(200, Math.floor(config.numHearts * 0.5));
+
+        const starsCount = Math.floor(STARS_BASE + (500 * perfFactor)); // ~300-800
+        const dustCount = Math.floor(DUST_BASE + (4700 * perfFactor)); // ~800-5500
+        const heartsCount = Math.floor(HEARTS_MIN + (config.numHearts - HEARTS_MIN) * perfFactor);
+
+        // Offscreen for background/nebulas (drawn occasionally)
+        const bgCanvas = document.createElement('canvas');
+        const bgCtx = bgCanvas.getContext('2d');
+        bgCanvas.width = canvas.width;
+        bgCanvas.height = canvas.height;
+        let bgNeedsRedraw = true;
+        const armSeeds = [Math.random(), Math.random(), Math.random(), Math.random()];
+
+
+        // ============================================
+        // CLASE HEART
+        // ============================================
+        class Heart {
+            constructor(x, y, z) {
+                this.baseX = x;
+                this.baseY = y;
+                this.baseZ = z;
+                this.pulsePhase = Math.random() * Math.PI * 2;
+                this.pulseSpeed = 0.02 + Math.random() * 0.03;
+                this.size = 4 + Math.random() * 7;
+                this.hue = 330 + Math.random() * 50;
+                this.saturation = 75 + Math.random() * 25;
+                this.brightness = 50 + Math.random() * 25;
+                this.alpha = 0.7 + Math.random() * 0.3;
+            }
+
+            update() {
+                this.pulsePhase += this.pulseSpeed;
+            }
+
+            drawHeart(ctx, x, y, size) {
+                ctx.beginPath();
+                const topCurveHeight = size * 0.35;
+                const leftX = x - size / 3;
+                const rightX = x + size / 3;
+                const topY = y - size / 3;
+                const bottomY = y + size / 2;
+                
+                ctx.ellipse(leftX, topY, size / 3.5, topCurveHeight, 0, 0, Math.PI * 2);
+                ctx.moveTo(leftX, topY + topCurveHeight);
+                ctx.ellipse(rightX, topY, size / 3.5, topCurveHeight, 0, 0, Math.PI * 2);
+                ctx.moveTo(rightX, topY + topCurveHeight);
+                ctx.lineTo(x, bottomY);
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+            }
+
+            draw(ctx, x2d, y2d, scale, screenZ) {
+                const pulse = 0.7 + Math.sin(this.pulsePhase) * 0.3;
+                const currentSize = this.size * scale * pulse;
+                
+                // Glow externo
+                const glowSize = currentSize * 2.3;
+                const gradient1 = ctx.createRadialGradient(x2d, y2d, 0, x2d, y2d, glowSize);
+                gradient1.addColorStop(0, `hsla(${this.hue}, ${this.saturation}%, ${this.brightness}%, ${this.alpha * 0.45})`);
+                gradient1.addColorStop(0.4, `hsla(${this.hue}, ${this.saturation}%, ${this.brightness}%, ${this.alpha * 0.25})`);
+                gradient1.addColorStop(1, `hsla(${this.hue}, ${this.saturation}%, ${this.brightness}%, 0)`);
+                ctx.fillStyle = gradient1;
+                ctx.beginPath();
+                ctx.arc(x2d, y2d, glowSize, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Glow intermedio
+                const midGlow = currentSize * 1.6;
+                const gradient0 = ctx.createRadialGradient(x2d, y2d, 0, x2d, y2d, midGlow);
+                gradient0.addColorStop(0, `hsla(${this.hue}, ${this.saturation}%, ${this.brightness + 20}%, ${this.alpha * 0.25})`);
+                gradient0.addColorStop(1, `hsla(${this.hue}, ${this.saturation}%, ${this.brightness}%, 0)`);
+                ctx.fillStyle = gradient0;
+                ctx.beginPath();
+                ctx.arc(x2d, y2d, midGlow, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Corazón principal
+                ctx.fillStyle = `hsla(${this.hue}, ${this.saturation}%, ${this.brightness}%, ${this.alpha})`;
+                ctx.strokeStyle = `hsla(${this.hue}, ${this.saturation}%, ${this.brightness + 30}%, 1)`;
+                ctx.lineWidth = Math.max(0.7, 1.3 * scale);
+                this.drawHeart(ctx, x2d, y2d, currentSize);
+
+                // Brillo central
+                const gradient2 = ctx.createRadialGradient(x2d - currentSize/5, y2d - currentSize/5, 0, x2d, y2d, currentSize/1.8);
+                gradient2.addColorStop(0, `hsla(0, 100%, 100%, ${0.55 * (screenZ + config.cameraDistance) / (config.cameraDistance * 2)})`);
+                gradient2.addColorStop(0.5, `hsla(${this.hue}, ${this.saturation}%, 100%, 0.25)`);
+                gradient2.addColorStop(1, `hsla(${this.hue}, ${this.saturation}%, 100%, 0)`);
+                ctx.fillStyle = gradient2;
+                ctx.beginPath();
+                ctx.arc(x2d - currentSize/6, y2d - currentSize/6, currentSize/2, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // ============================================
+        // INICIALIZACIÓN: CAMPO DE ESTRELLAS
+        // ============================================
+        for (let i = 0; i < starsCount; i++) {
+            stars.push({
+                x: Math.random() * canvas.width * 2 - canvas.width * 0.5,
+                y: Math.random() * canvas.height * 2 - canvas.height * 0.5,
+                size: Math.random() * 1.6 + 0.3,
+                brightness: Math.random() * 0.7 + 0.3,
+                twinkleSeed: Math.random()
+            });
+        }
+
+        // ============================================
+        // INICIALIZACIÓN: GALAXIA ESPIRAL
+        // ============================================
+        // Distribución en clusters orgánicos para corazones (pétalos/ramas)
+        (function createHeartClusters() {
+            const clusters = Math.max(60, Math.floor(heartsCount / 6)); // muchos centros pequeños
+            const heartsPerCluster = Math.max(2, Math.floor(heartsCount / clusters));
+            const cx = 0, cz = 0;
+
+            for (let c = 0; c < clusters; c++) {
+                const t = (c / clusters) * Math.PI * 8; // recorrido a lo largo de la espiral
+                const armIndex = c % 4;
+                const baseAngle = t + Math.log((c / clusters) * config.galaxyRadius + 1) * 1.5 + armIndex * (Math.PI * 2 / 4);
+                const baseRadius = (c / clusters) * config.galaxyRadius * (0.6 + Math.random() * 0.4);
+                const baseHeight = (Math.random() - 0.5) * config.diskHeight * (1 - baseRadius / config.galaxyRadius);
+
+                // Centro del cluster en coordenadas 3D
+                const centerX = Math.cos(baseAngle) * baseRadius;
+                const centerZ = Math.sin(baseAngle) * baseRadius;
+                const centerY = baseHeight;
+
+                // Cluster produce varios corazones dispuestos como pétalos/ramas
+                const clusterSize = heartsPerCluster + Math.floor(Math.random() * 4) - 1; // variación
+                for (let k = 0; k < clusterSize; k++) {
+                    const radial = (Math.random() * 0.7 + 0.1) * (20 + (1 - baseRadius / config.galaxyRadius) * 60);
+                    const theta = (k / clusterSize) * Math.PI * 2 + (Math.random() - 0.5) * 0.8;
+
+                    // perpendicular dispersion along normal to spiral (gives branch/petal look)
+                    const perpX = Math.cos(baseAngle + Math.PI / 2);
+                    const perpZ = Math.sin(baseAngle + Math.PI / 2);
+
+                    const jitterX = (Math.random() - 0.5) * 12;
+                    const jitterY = (Math.random() - 0.5) * 8;
+                    const jitterZ = (Math.random() - 0.5) * 12;
+
+                    const hx = centerX + perpX * Math.cos(theta) * radial + Math.cos(theta) * jitterX;
+                    const hz = centerZ + perpZ * Math.sin(theta) * radial + Math.sin(theta) * jitterZ;
+                    const hy = centerY + Math.sin(theta * 0.7) * (radial * 0.06) + jitterY;
+
+                    hearts.push(new Heart(hx, hy, hz));
+                    if (hearts.length >= heartsCount) break;
+                }
+                if (hearts.length >= heartsCount) break;
+            }
+
+            // Si por rounding faltan corazones, rellena aleatoriamente a lo largo de la espiral con pequeña dispersión
+            while (hearts.length < heartsCount) {
+                const i = hearts.length;
+                const t = (i / heartsCount) * Math.PI * 8;
+                const radius = (i / heartsCount) * config.galaxyRadius;
+                const angle = t + Math.log(radius + 1) * 1.5 + (Math.random() - 0.5) * 0.6;
+                const height = (Math.random() - 0.5) * config.diskHeight * (1 - radius / config.galaxyRadius);
+                const x = Math.cos(angle) * radius + (Math.random() - 0.5) * 20;
+                const z = Math.sin(angle) * radius + (Math.random() - 0.5) * 20;
+                hearts.push(new Heart(x, height, z));
+            }
+
+            // Actualizar contador en UI
+            const heartsEl = document.getElementById('hearts');
+            if (heartsEl) heartsEl.textContent = hearts.length;
+        })();
+
+        // ============================================
+        // INICIALIZACIÓN: POLVO Y GAS INTERESTELAR
+        // ============================================
+        for (let i = 0; i < dustCount; i++) {
+            const t = (i / dustCount) * Math.PI * 8;
+            const radius = Math.sqrt(Math.random()) * config.galaxyRadius;
+            const armDeviation = Math.sin(t * 4) * 30 * (1 - radius / config.galaxyRadius);
+            const angle = t + Math.log(radius + 1) * 1.5 + (Math.random() - 0.5) * 0.8 + (armDeviation / Math.max(1, radius));
+            const height = (Math.random() - 0.5) * (config.diskHeight * 2.5);
+            
+            const colorType = Math.random();
+            let baseHue, baseSat, baseLightness;
+            if (colorType > 0.7) {
+                baseHue = 300 + Math.random() * 30;
+                baseSat = 70 + Math.random() * 30;
+                baseLightness = 50 + Math.random() * 20;
+            } else if (colorType > 0.4) {
+                baseHue = 180 + Math.random() * 40;
+                baseSat = 60 + Math.random() * 30;
+                baseLightness = 40 + Math.random() * 20;
+            } else {
+                baseHue = 320 + Math.random() * 30;
+                baseSat = 75 + Math.random() * 25;
+                baseLightness = 50 + Math.random() * 20;
+            }
+            
+            dustParticles.push({
+                x: Math.cos(angle) * radius,
+                y: height,
+                z: Math.sin(angle) * radius,
+                size: Math.random() * 3.0 + 0.4,
+                opacity: 0.35 + Math.random() * 0.6,
+                baseHue: baseHue,
+                baseSat: baseSat,
+                baseLightness: baseLightness,
+                pulsePhase: Math.random() * Math.PI * 2,
+                pulseSpeed: 0.008 + Math.random() * 0.018,
+                velocity: (Math.random() - 0.5) * 0.01,
+                intensity: 0.35 + Math.random() * 0.5
+            });
+        }
+
+        // ============================================
+        // INICIALIZACIÓN: NEBULOSAS GRANDES
+        // ============================================
+        for (let arm = 0; arm < 4; arm++) {
+            for (let j = 0; j < 12; j++) {
+                const t = (arm * Math.PI / 2) + (j / 12) * Math.PI * 2;
+                const radius = (j / 12) * config.galaxyRadius * 0.9;
+                const angle = t + Math.log(radius + 1) * 1.5;
+                const height = (Math.random() - 0.5) * config.diskHeight;
+                const hueOptions = [330, 300, 280, 240, 200, 240];
+                
+                nebulaClouds.push({
+                    x: Math.cos(angle) * radius,
+                    y: height,
+                    z: Math.sin(angle) * radius,
+                    size: 50 + Math.random() * 100,
+                    hue: hueOptions[Math.floor(Math.random() * hueOptions.length)],
+                    saturation: 60 + Math.random() * 40,
+                    intensity: 0.15 + Math.random() * 0.25,
+                    pulsePhase: Math.random() * Math.PI * 2,
+                    pulseSpeed: 0.005 + Math.random() * 0.01
+                });
+            }
+        }
+
+        // ============================================
+        // INICIALIZACIÓN: NEBULOSAS DE FONDO
+        // ============================================
+        backgroundNebulae = [
+            { x: 0.2, y: 0.25, hues: [200, 220], saturation: 45, colors: ['rgba(70, 140, 200, ', 'rgba(100, 150, 220, '] },
+            { x: 0.75, y: 0.3, hues: [120, 140], saturation: 40, colors: ['rgba(100, 150, 100, ', 'rgba(120, 160, 120, '] },
+            { x: 0.15, y: 0.85, hues: [340, 350], saturation: 50, colors: ['rgba(150, 80, 100, ', 'rgba(170, 100, 120, '] },
+            { x: 0.85, y: 0.75, hues: [270, 290], saturation: 45, colors: ['rgba(120, 100, 150, ', 'rgba(140, 120, 170, '] },
+            { x: 0.5, y: 0.1, hues: [210, 230], saturation: 40, colors: ['rgba(80, 120, 180, ', 'rgba(100, 140, 200, '] },
+            { x: 0.1, y: 0.5, hues: [280, 300], saturation: 50, colors: ['rgba(140, 100, 170, ', 'rgba(160, 120, 190, '] }
+        ];
+
+        // Render del fondo en offscreen canvas para mejorar rendimiento
+        function renderBackgroundToBG() {
+            bgCanvas.width = canvas.width;
+            bgCanvas.height = canvas.height;
+            // fondo negro base
+            bgCtx.clearRect(0, 0, bgCanvas.width, bgCanvas.height);
+            bgCtx.fillStyle = '#000';
+            bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+
+            const cx = bgCanvas.width / 2;
+            const cy = bgCanvas.height / 2;
+            const time = Date.now();
+
+            // Fondo nebuloso base (sutil)
+            backgroundNebulae.forEach((nebula, idx) => {
+                const centerX = nebula.x * bgCanvas.width;
+                const centerY = nebula.y * bgCanvas.height;
+                const baseSize = bgCanvas.width * 0.5;
+                const g = bgCtx.createRadialGradient(centerX, centerY, baseSize * 0.1, centerX, centerY, baseSize);
+                nebula.colors.forEach((c, i) => {
+                    const stop = i / nebula.colors.length;
+                    g.addColorStop(stop, c + (0.05 + (i * 0.02)) + ')');
+                });
+                g.addColorStop(1, 'rgba(0,0,0,0)');
+                bgCtx.globalAlpha = 0.7 * nebula.saturation / 100;
+                bgCtx.fillStyle = g;
+                bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+                bgCtx.globalAlpha = 1;
+            });
+
+            // Dibujar brazos orgánicos: manchas radiales a lo largo de una espiral con offsets aleatorios
+            for (let arm = 0; arm < 4; arm++) {
+                const seed = armSeeds[arm];
+                const baseAngle = arm * (Math.PI * 2 / 4);
+                const armHue = 320 + arm * 10 + (seed * 30);
+
+                // capas para dar volumen
+                for (let layer = 0; layer < 3; layer++) {
+                    const layerAlpha = [0.06, 0.035, 0.018][layer];
+                    const layerBlur = [18, 10, 4][layer];
+                    bgCtx.filter = `blur(${layerBlur}px)`;
+                    bgCtx.globalCompositeOperation = 'lighter';
+
+                    for (let s = 0; s < 1; s += 0.015) {
+                        const t = s;
+                        const angle = t * Math.PI * 8 + baseAngle + Math.log(t * config.galaxyRadius + 1) * 0.6;
+                        const radius = t * config.galaxyRadius * (0.4 + 0.6 * (0.8 + seed * 0.4));
+
+                        // organic offsets using sin/cos + seed
+                        const wobble = (1 - t) * 80;
+                        const ox = (Math.sin(seed * 12 + t * 18 + time * 0.0003) + Math.cos(seed * 7 + t * 11)) * wobble * 0.5;
+                        const oy = (Math.cos(seed * 10 + t * 14 + time * 0.00035) + Math.sin(seed * 5 + t * 9)) * wobble * 0.45;
+
+                        const x = cx + Math.cos(angle) * radius + ox;
+                        const y = cy + Math.sin(angle) * radius + oy;
+
+                        const sizeBase = (1 - t) * (bgCanvas.width * 0.06) * (1.2 - layer * 0.3);
+                        const rnd = 0.6 + (Math.abs(Math.sin(seed * 50 + t * 20)) * 0.8);
+                        const size = Math.max(6, sizeBase * rnd);
+
+                        const g = bgCtx.createRadialGradient(x, y, 0, x, y, size);
+                        const h = (armHue + (Math.sin(t * 10 + seed) * 10)) % 360;
+                        g.addColorStop(0, `hsla(${h}, 80%, ${60 - layer * 6}%, ${layerAlpha * 1.2})`);
+                        g.addColorStop(0.5, `hsla(${h}, 70%, ${45 - layer * 4}%, ${layerAlpha * 0.9})`);
+                        g.addColorStop(1, `hsla(${h}, 60%, ${30 - layer * 3}%, 0)`);
+
+                        bgCtx.fillStyle = g;
+                        bgCtx.beginPath();
+                        bgCtx.arc(x, y, size, 0, Math.PI * 2);
+                        bgCtx.fill();
+                    }
+
+                    bgCtx.filter = 'none';
+                    bgCtx.globalCompositeOperation = 'source-over';
+                }
+            }
+
+            // Núcleo suave (removed pink core to avoid large pink wash)
+            // If you want a subtle neutral core, use the commented code below.
+            /*
+            bgCtx.globalCompositeOperation = 'lighter';
+            const coreG = bgCtx.createRadialGradient(cx, cy, 0, cx, cy, bgCanvas.width / 3.5);
+            coreG.addColorStop(0, 'rgba(30,30,40,0.03)');
+            coreG.addColorStop(0.4, 'rgba(20,30,50,0.01)');
+            coreG.addColorStop(1, 'rgba(0,0,0,0)');
+            bgCtx.fillStyle = coreG;
+            bgCtx.fillRect(0, 0, bgCanvas.width, bgCanvas.height);
+            bgCtx.globalCompositeOperation = 'source-over';
+            */
+        }
+
+        // ============================================
+        // FUNCIONES 3D: ROTACIÓN
+        // ============================================
+        function rotateX(p, angle) {
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return { x: p.x, y: p.y * cos - p.z * sin, z: p.y * sin + p.z * cos };
+        }
+
+        function rotateY(p, angle) {
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return { x: p.x * cos + p.z * sin, y: p.y, z: -p.x * sin + p.z * cos };
+        }
+
+        function rotateZ(p, angle) {
+            const cos = Math.cos(angle);
+            const sin = Math.sin(angle);
+            return { x: p.x * cos - p.y * sin, y: p.x * sin + p.y * cos, z: p.z };
+        }
+
+        // ============================================
+        // FUNCIONES 3D: TRANSFORMACIÓN A 2D
+        // ============================================
+        function project3D(point) {
+            const distance = config.cameraDistance;
+            const scale = (distance / (distance + point.z)) * zoom;
+            return {
+                x: point.x * scale + canvas.width / 2,
+                y: point.y * scale + canvas.height / 2,
+                z: point.z,
+                scale: scale
+            };
+        }
+
+        // ============================================
+        // EVENTOS: MOUSE
+        // ============================================
+        document.addEventListener('mousemove', (e) => {
+            mouseX = (e.clientX / canvas.width) * 2 - 1;
+            mouseY = (e.clientY / canvas.height) * 2 - 1;
+            targetRotY = mouseX * 2;
+            targetRotX = -mouseY * 1.2;
+            targetStarOffsetX = mouseX * canvas.width * 0.1;
+            targetStarOffsetY = mouseY * canvas.height * 0.1;
+        });
+
+        // ============================================
+        // EVENTOS: RUEDA
+        // ============================================
+        document.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            zoom += e.deltaY * -0.001;
+            zoom = Math.max(0.3, Math.min(4, zoom));
+        }, { passive: false });
+
+        // ============================================
+        // EVENTOS: TECLADO
+        // ============================================
+        document.addEventListener('keydown', (e) => {
+            keys[e.key] = true;
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        // ============================================
+        // LOOP PRINCIPAL: ANIMACIÓN
+        // ============================================
+        function animate() {
+            frameCount++;
+
+            // Calculatear FPS
+            const currentTime = Date.now();
+            if (currentTime - lastTime >= 1000) {
+                document.getElementById('fps').textContent = frameCount;
+                document.getElementById('zoom').textContent = zoom.toFixed(1) + 'x';
+                frameCount = 0;
+                lastTime = currentTime;
+            }
+
+            // --- FONDO NEGRO ---
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // --- ACTUALIZAR CÁMARA ---
+            rotX += (targetRotX - rotX) * 0.15;
+            rotY += (targetRotY - rotY) * 0.15;
+            rotZ += 0.0005;
+            starFieldOffsetX += (targetStarOffsetX - starFieldOffsetX) * 0.1;
+            starFieldOffsetY += (targetStarOffsetY - starFieldOffsetY) * 0.1;
+
+            // --- DIBUJAR ESTRELLAS ---
+            ctx.globalAlpha = 1;
+            stars.forEach((star) => {
+                const x = (star.x + starFieldOffsetX) % (canvas.width * 2);
+                const y = (star.y + starFieldOffsetY) % (canvas.height * 2);
+                const twinkle = Math.abs(Math.sin(Date.now() * 0.001 + star.twinkleSeed * Math.PI)) * 0.8 + 0.2;
+                const brightness = star.brightness * twinkle;
+                ctx.fillStyle = `rgba(255, 255, 255, ${brightness})`;
+                ctx.beginPath();
+                ctx.arc(x, y, star.size * (0.7 + twinkle * 0.5), 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // --- DIBUJAR NEBULOSAS DE FONDO (OFFSCREEN BLIT) ---
+            if (bgNeedsRedraw || frameCount % 120 === 0) {
+                renderBackgroundToBG();
+                bgNeedsRedraw = false;
+            }
+            ctx.globalAlpha = 0.95;
+            ctx.drawImage(bgCanvas, 0, 0);
+            ctx.globalAlpha = 1;
+
+            // --- CONTROLES DE TECLADO ---
+            if (keys['ArrowLeft'] || keys['a']) rotZ -= 0.05;
+            if (keys['ArrowRight'] || keys['d']) rotZ += 0.05;
+            if (keys['ArrowUp'] || keys['w']) rotX -= 0.05;
+            if (keys['ArrowDown'] || keys['s']) rotX += 0.05;
+
+            // --- ACTUALIZAR PARTÍCULAS ---
+            hearts.forEach(heart => {
+                heart.update();
+            });
+
+            dustParticles.forEach(dust => {
+                dust.pulsePhase += dust.pulseSpeed;
+            });
+
+            nebulaClouds.forEach(nebula => {
+                nebula.pulsePhase += nebula.pulseSpeed;
+            });
+
+            // --- PROCESAR POLVO Y NEBULOSAS ---
+            const dustToDraw = dustParticles.map((dust) => {
+                let point = { x: dust.x, y: dust.y, z: dust.z };
+                point = rotateX(point, rotX);
+                point = rotateY(point, rotY);
+                point = rotateZ(point, rotZ);
+                const p2d = project3D(point);
+                return {
+                    ...dust,
+                    x: p2d.x,
+                    y: p2d.y,
+                    z: p2d.z,
+                    size: dust.size * p2d.scale,
+                    inView: p2d.x > -50 && p2d.x < canvas.width + 50 && 
+                            p2d.y > -50 && p2d.y < canvas.height + 50 && point.z > -config.cameraDistance
+                };
+            }).filter(d => d.inView).sort((a, b) => a.z - b.z);
+
+            const nebulaToDraw = nebulaClouds.map((nebula) => {
+                let point = { x: nebula.x, y: nebula.y, z: nebula.z };
+                point = rotateX(point, rotX);
+                point = rotateY(point, rotY);
+                point = rotateZ(point, rotZ);
+                const p2d = project3D(point);
+                return {
+                    ...nebula,
+                    x: p2d.x,
+                    y: p2d.y,
+                    z: p2d.z,
+                    size: nebula.size * p2d.scale,
+                    inView: p2d.x > -100 && p2d.x < canvas.width + 100 && 
+                            p2d.y > -100 && p2d.y < canvas.height + 100 && point.z > -config.cameraDistance
+                };
+            }).filter(n => n.inView).sort((a, b) => a.z - b.z);
+
+            // --- DIBUJAR NEBULOSAS GRANDES ---
+            nebulaToDraw.forEach(nebula => {
+                const pulseAmount = Math.sin(Date.now() * 0.0005 + nebula.z) * 0.25 + 0.75;
+                const pulsedSize = nebula.size * pulseAmount;
+                
+                const glowGradient = ctx.createRadialGradient(nebula.x, nebula.y, pulsedSize * 0.3, nebula.x, nebula.y, pulsedSize * 1.6);
+                glowGradient.addColorStop(0, `hsla(${nebula.hue}, ${nebula.saturation}%, 60%, ${nebula.intensity * 0.35})`);
+                glowGradient.addColorStop(0.4, `hsla(${nebula.hue}, ${nebula.saturation}%, 50%, ${nebula.intensity * 0.15})`);
+                glowGradient.addColorStop(1, `hsla(${nebula.hue}, ${nebula.saturation}%, 30%, 0)`);
+                ctx.fillStyle = glowGradient;
+                ctx.beginPath();
+                ctx.arc(nebula.x, nebula.y, pulsedSize * 1.6, 0, Math.PI * 2);
+                ctx.fill();
+                
+                const gradient = ctx.createRadialGradient(nebula.x, nebula.y, 0, nebula.x, nebula.y, pulsedSize);
+                gradient.addColorStop(0, `hsla(${nebula.hue}, ${nebula.saturation}%, 70%, ${nebula.intensity * 0.55})`);
+                gradient.addColorStop(0.35, `hsla(${nebula.hue}, ${nebula.saturation}%, 55%, ${nebula.intensity * 0.35})`);
+                gradient.addColorStop(0.7, `hsla(${nebula.hue}, ${nebula.saturation}%, 40%, ${nebula.intensity * 0.15})`);
+                gradient.addColorStop(1, `hsla(${nebula.hue}, ${nebula.saturation}%, 30%, 0)`);
+                ctx.fillStyle = gradient;
+                ctx.beginPath();
+                ctx.arc(nebula.x, nebula.y, pulsedSize, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            // --- DIBUJAR POLVO Y GAS (SIMPLE PARA RENDIMIENTO) ---
+            dustToDraw.forEach((dust, idx) => {
+                const pulseAmount = 0.6 + Math.sin(Date.now() * 0.001 + idx + dust.z) * 0.35;
+                const currentSize = Math.max(0.6, dust.size * pulseAmount);
+                const currentOpacity = dust.opacity * (0.5 + Math.sin(Date.now() * 0.0008 + idx) * 0.4);
+
+                // Partícula principal (sin gradientes pesados)
+                ctx.fillStyle = `hsla(${dust.baseHue}, ${dust.baseSat}%, ${dust.baseLightness}%, ${currentOpacity * 0.9})`;
+                ctx.beginPath();
+                ctx.arc(dust.x, dust.y, currentSize, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Pequeño resplandor para partículas grandes (opcional)
+                if (currentSize > 2.0) {
+                    ctx.globalAlpha = 0.15 * currentOpacity;
+                    ctx.fillStyle = `hsla(${dust.baseHue}, ${dust.baseSat}%, ${dust.baseLightness}%, ${currentOpacity * 0.25})`;
+                    ctx.beginPath();
+                    ctx.arc(dust.x, dust.y, currentSize * 2, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.globalAlpha = 1;
+                }
+            });
+
+            // --- GRADIENTES ATMOSFÉRICOS (removed pink core for cleaner background) ---
+            // Removed the large pink nebula to reduce pink wash behind the galaxy.
+            // If you want a subtle neutral glow instead, uncomment below and adjust colors.
+            /*
+            const nebulosaGradient = ctx.createRadialGradient(canvas.width/2, canvas.height/2, 0, canvas.width/2, canvas.height/2, canvas.width/1.1);
+            nebulosaGradient.addColorStop(0, 'rgba(30, 30, 40, 0.02)');
+            nebulosaGradient.addColorStop(0.5, 'rgba(20, 30, 50, 0.01)');
+            nebulosaGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = nebulosaGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            */
+
+            // --- BRAZOS ESPIRALES ---
+            for (let arm = 0; arm < 4; arm++) {
+                const armAngle = (arm * Math.PI / 2);
+                const armGradient = ctx.createLinearGradient(
+                    canvas.width/2 + Math.cos(armAngle) * canvas.width / 4,
+                    canvas.height/2 + Math.sin(armAngle) * canvas.height / 4,
+                    canvas.width/2 - Math.cos(armAngle) * canvas.width,
+                    canvas.height/2 - Math.sin(armAngle) * canvas.height
+                );
+                armGradient.addColorStop(0, 'rgba(255, 100, 200, 0)');
+                armGradient.addColorStop(0.3, 'rgba(255, 100, 200, 0.025)');
+                armGradient.addColorStop(0.5, 'rgba(255, 0, 150, 0.035)');
+                armGradient.addColorStop(0.7, 'rgba(255, 100, 200, 0.025)');
+                armGradient.addColorStop(1, 'rgba(255, 100, 200, 0)');
+                ctx.fillStyle = armGradient;
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            }
+
+            // --- NÚCLEO GALÁCTICO ---
+            const coreGradient = ctx.createRadialGradient(canvas.width/2, canvas.height/2, 0, canvas.width/2, canvas.height/2, canvas.width/3.5);
+            coreGradient.addColorStop(0, 'rgba(255, 200, 255, 0.025)');
+            coreGradient.addColorStop(0.4, 'rgba(255, 100, 200, 0.015)');
+            coreGradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = coreGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // --- PROCESAR Y DIBUJAR CORAZONES ---
+            const heartsToDraw = hearts.map((heart) => {
+                let point = { x: heart.baseX, y: heart.baseY, z: heart.baseZ };
+                point = rotateX(point, rotX);
+                point = rotateY(point, rotY);
+                point = rotateZ(point, rotZ);
+                const p2d = project3D(point);
+                return {
+                    heart,
+                    x: p2d.x,
+                    y: p2d.y,
+                    z: p2d.z,
+                    scale: p2d.scale,
+                    inView: p2d.x > -50 && p2d.x < canvas.width + 50 && 
+                            p2d.y > -50 && p2d.y < canvas.height + 50 && point.z > -config.cameraDistance
+                };
+            }).filter(h => h.inView).sort((a, b) => a.z - b.z);
+
+            heartsToDraw.forEach(item => {
+                item.heart.draw(ctx, item.x, item.y, item.scale, item.z);
+            });
+
+            // --- LÍNEAS ENERGÉTICAS ---
+            ctx.globalAlpha = 0.08;
+            ctx.strokeStyle = '#ff69b4';
+            ctx.lineWidth = 0.5;
+            for (let i = 0; i < Math.min(heartsToDraw.length, 400); i += Math.floor(Math.max(1, heartsToDraw.length / 400))) {
+                if (i + 1 < heartsToDraw.length && Math.random() > 0.85) {
+                    const current = heartsToDraw[i];
+                    const next = heartsToDraw[i + 1];
+                    ctx.beginPath();
+                    ctx.moveTo(current.x, current.y);
+                    ctx.lineTo(next.x, next.y);
+                    ctx.stroke();
+                }
+            }
+            ctx.globalAlpha = 1;
+
+            requestAnimationFrame(animate);
+        }
+
+        // ============================================
+        // EVENTOS: REDIMENSIONAMIENTO
+        // ============================================
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight - 60;
+            // ajustar bg offscreen y marcar para redibujar
+            bgCanvas.width = canvas.width;
+            bgCanvas.height = canvas.height;
+            bgNeedsRedraw = true;
+        });
+
+        // Render inicial del fondo y iniciar animación
+        renderBackgroundToBG();
+        bgNeedsRedraw = false;
+        animate();
+    </script>
+</body>
+</html>
